@@ -1,12 +1,11 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const { verifyMessageMAC } = require('../services/cryptoService');
+const { createMessageMAC } = require('../services/cryptoService');
 const { generateConversationId } = require('../services/messageService');
 const Message = require('../models/Message');
-const { createMessageMAC } = require('../services/cryptoService');
 
-const onlineUsers = new Map(); // userId -> socketId
+const onlineUsers = new Map();
 
 const initializeSocket = (server) => {
   const io = new Server(server, {
@@ -17,20 +16,16 @@ const initializeSocket = (server) => {
     },
     pingTimeout: 60000,
     pingInterval: 25000,
+    maxHttpBufferSize: 5e6,
   });
 
-  // Auth middleware — runs before every connection
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
-      if (!token) {
-        return next(new Error('Authentication token missing'));
-      }
+      if (!token) return next(new Error('Authentication token missing'));
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       const user = await User.findById(decoded.id).select('-password');
-      if (!user) {
-        return next(new Error('User not found'));
-      }
+      if (!user) return next(new Error('User not found'));
       socket.user = user;
       next();
     } catch {
@@ -40,48 +35,28 @@ const initializeSocket = (server) => {
 
   io.on('connection', async (socket) => {
     const userId = socket.user._id.toString();
-
     onlineUsers.set(userId, socket.id);
 
-    await User.findByIdAndUpdate(userId, {
-      isOnline: true,
-      lastSeen: new Date(),
-    });
-
-    // Broadcast online status to all connected clients
+    await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: new Date() });
     io.emit('user:status', { userId, isOnline: true });
 
-    /**
-     * Real-time message relay.
-     * The socket receives pre-encrypted payload from sender.
-     * Validates MAC integrity before relaying to recipient.
-     * Also persists to DB so offline users get messages on reconnect.
-     */
     socket.on('message:send', async (data) => {
       try {
         const { recipientId, encryptedContent, iv, tempId } = data;
 
         if (!recipientId || !encryptedContent || !iv) {
-          socket.emit('message:error', { tempId, error: 'Missing required fields' });
-          return;
+          return socket.emit('message:error', { tempId, error: 'Missing required fields' });
         }
-
-        // Validate hex format
         if (!/^[0-9a-f]+$/i.test(encryptedContent) || !/^[0-9a-f]{32}$/i.test(iv)) {
-          socket.emit('message:error', { tempId, error: 'Invalid message format' });
-          return;
+          return socket.emit('message:error', { tempId, error: 'Invalid message format' });
         }
-
         if (encryptedContent.length > 20000) {
-          socket.emit('message:error', { tempId, error: 'Message too large' });
-          return;
+          return socket.emit('message:error', { tempId, error: 'Message too large' });
         }
 
-        // Generate and store MAC
         const mac = createMessageMAC(encryptedContent, iv, userId, recipientId);
         const conversationId = generateConversationId(userId, recipientId);
 
-        // Persist to database
         const savedMessage = await Message.create({
           sender: userId,
           recipient: recipientId,
@@ -89,6 +64,7 @@ const initializeSocket = (server) => {
           iv,
           mac,
           conversationId,
+          messageType: 'text',
           status: 'sent',
         });
 
@@ -98,22 +74,20 @@ const initializeSocket = (server) => {
           recipient: recipientId,
           encryptedContent,
           iv,
+          messageType: 'text',
           status: 'sent',
+          reactions: [],
           conversationId,
           createdAt: savedMessage.createdAt,
-          integrityValid: true,
+          isDeleted: false,
           tempId,
         };
 
-        // Confirm to sender with the persisted message ID
         socket.emit('message:sent', messagePayload);
 
-        // Relay to recipient if online
         const recipientSocketId = onlineUsers.get(recipientId);
         if (recipientSocketId) {
           io.to(recipientSocketId).emit('message:receive', messagePayload);
-
-          // Auto-update status to delivered
           await Message.findByIdAndUpdate(savedMessage._id, { status: 'delivered' });
           socket.emit('message:status', {
             messageId: savedMessage._id.toString(),
@@ -126,6 +100,65 @@ const initializeSocket = (server) => {
       }
     });
 
+    socket.on('message:delete', async (data) => {
+      try {
+        const { messageId, recipientId } = data;
+        const message = await Message.findById(messageId);
+        if (!message || message.sender.toString() !== userId) return;
+
+        message.isDeleted = true;
+        message.encryptedContent = '';
+        message.iv = '';
+        message.mac = '';
+        message.imageUrl = '';
+        await message.save();
+
+        socket.emit('message:deleted', { messageId });
+        const recipientSocketId = onlineUsers.get(recipientId);
+        if (recipientSocketId) {
+          io.to(recipientSocketId).emit('message:deleted', { messageId });
+        }
+      } catch (err) {
+        console.error('Socket message:delete error:', err.message);
+      }
+    });
+
+    socket.on('message:react', async (data) => {
+      try {
+        const { messageId, emoji, recipientId } = data;
+        const validEmojis = ['👍', '❤️', '😂', '😮', '😢', '👎'];
+        if (!validEmojis.includes(emoji)) return;
+
+        const message = await Message.findById(messageId);
+        if (!message || message.isDeleted) return;
+
+        const existingIndex = message.reactions.findIndex(
+          (r) => r.userId.toString() === userId
+        );
+
+        if (existingIndex !== -1) {
+          if (message.reactions[existingIndex].emoji === emoji) {
+            message.reactions.splice(existingIndex, 1);
+          } else {
+            message.reactions[existingIndex].emoji = emoji;
+          }
+        } else {
+          message.reactions.push({ userId, emoji });
+        }
+
+        await message.save();
+
+        const reactionPayload = { messageId, reactions: message.reactions };
+        socket.emit('message:reacted', reactionPayload);
+        const recipientSocketId = onlineUsers.get(recipientId);
+        if (recipientSocketId) {
+          io.to(recipientSocketId).emit('message:reacted', reactionPayload);
+        }
+      } catch (err) {
+        console.error('Socket message:react error:', err.message);
+      }
+    });
+
     socket.on('message:read', async (data) => {
       try {
         const { conversationId, senderId } = data;
@@ -135,18 +168,14 @@ const initializeSocket = (server) => {
         );
         const senderSocketId = onlineUsers.get(senderId);
         if (senderSocketId) {
-          io.to(senderSocketId).emit('message:status_bulk', {
-            conversationId,
-            status: 'read',
-          });
+          io.to(senderSocketId).emit('message:status_bulk', { conversationId, status: 'read' });
         }
       } catch (err) {
         console.error('Socket message:read error:', err.message);
       }
     });
 
-    socket.on('typing:start', (data) => {
-      const { recipientId } = data;
+    socket.on('typing:start', ({ recipientId }) => {
       if (!recipientId) return;
       const recipientSocketId = onlineUsers.get(recipientId);
       if (recipientSocketId) {
@@ -154,8 +183,7 @@ const initializeSocket = (server) => {
       }
     });
 
-    socket.on('typing:stop', (data) => {
-      const { recipientId } = data;
+    socket.on('typing:stop', ({ recipientId }) => {
       if (!recipientId) return;
       const recipientSocketId = onlineUsers.get(recipientId);
       if (recipientSocketId) {
@@ -165,15 +193,8 @@ const initializeSocket = (server) => {
 
     socket.on('disconnect', async () => {
       onlineUsers.delete(userId);
-      await User.findByIdAndUpdate(userId, {
-        isOnline: false,
-        lastSeen: new Date(),
-      });
+      await User.findByIdAndUpdate(userId, { isOnline: false, lastSeen: new Date() });
       io.emit('user:status', { userId, isOnline: false });
-    });
-
-    socket.on('error', (err) => {
-      console.error(`Socket error for user ${userId}:`, err.message);
     });
   });
 

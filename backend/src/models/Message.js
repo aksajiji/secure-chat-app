@@ -1,5 +1,13 @@
 const mongoose = require('mongoose');
 
+const reactionSchema = new mongoose.Schema(
+  {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    emoji: { type: String, required: true },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
     sender: {
@@ -12,45 +20,45 @@ const messageSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
-    /**
-     * AES-256-CBC ciphertext stored as hex string.
-     * Encrypted by the CLIENT before transmission.
-     * The server stores and forwards this opaque blob.
-     * The server is NEVER able to read message content.
-     */
+    // For text messages — AES-256-CBC encrypted hex string
     encryptedContent: {
       type: String,
-      required: [true, 'Encrypted content is required'],
-      validate: {
-        validator: (v) => /^[0-9a-f]+$/i.test(v),
-        message: 'Encrypted content must be a hex string',
-      },
+      default: '',
     },
-    /**
-     * AES IV stored as 32-char hex string (16 bytes).
-     * Each message has a unique random IV.
-     * Reusing IVs with the same key breaks AES-CBC security.
-     */
     iv: {
       type: String,
-      required: [true, 'IV is required'],
-      validate: {
-        validator: (v) => /^[0-9a-f]{32}$/i.test(v),
-        message: 'IV must be a 32-character hex string',
-      },
+      default: '',
     },
-    /**
-     * HMAC-SHA256 over (ciphertext + IV + sender + recipient).
-     * Allows server to detect tampering without decrypting.
-     */
     mac: {
       type: String,
-      required: [true, 'Message MAC is required'],
+      default: '',
+    },
+    // For image messages
+    messageType: {
+      type: String,
+      enum: ['text', 'image'],
+      default: 'text',
+    },
+    imageUrl: {
+      type: String,
+      default: '',
+    },
+    imagePublicId: {
+      type: String,
+      default: '',
+    },
+    reactions: {
+      type: [reactionSchema],
+      default: [],
     },
     status: {
       type: String,
       enum: ['sent', 'delivered', 'read'],
       default: 'sent',
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
     },
     conversationId: {
       type: String,
@@ -58,12 +66,14 @@ const messageSchema = new mongoose.Schema(
       index: true,
     },
   },
-  {
-    timestamps: true,
-  }
+  { timestamps: true }
 );
 
 messageSchema.index({ conversationId: 1, createdAt: -1 });
 messageSchema.index({ sender: 1, recipient: 1 });
+messageSchema.index({
+  encryptedContent: 'text',
+  conversationId: 1,
+});
 
 module.exports = mongoose.model('Message', messageSchema);

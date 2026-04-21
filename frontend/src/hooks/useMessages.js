@@ -1,19 +1,15 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { messageApi } from '../api/messageApi';
 import { decryptMessage } from '../utils/cryptoUtils';
 
-/**
- * All decryption happens inside this hook.
- * Raw ciphertext comes from the API/socket.
- * By the time a message leaves this hook it has a .content field (plaintext).
- * The server at no point has access to plaintext.
- */
 export const useMessages = (selectedUser, token) => {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
   const decryptSingle = useCallback((msg) => {
+    if (msg.isDeleted) return { ...msg, content: null };
+    if (msg.messageType === 'image') return { ...msg, content: null };
     const content = decryptMessage(msg.encryptedContent, msg.iv);
     return { ...msg, content };
   }, []);
@@ -25,7 +21,6 @@ export const useMessages = (selectedUser, token) => {
       setError(null);
       try {
         const response = await messageApi.getConversation(userId, token);
-        // Server returns ciphertext — decrypt every message here on the client
         const decrypted = response.data.messages.map(decryptSingle);
         setMessages(decrypted);
       } catch (err) {
@@ -44,21 +39,13 @@ export const useMessages = (selectedUser, token) => {
     }
   }, [selectedUser, fetchMessages]);
 
-  /**
-   * Add a locally-originated message (optimistic update).
-   * Already has plaintext content since the sender typed it.
-   */
   const addMessage = useCallback((message) => {
     setMessages((prev) => {
-      // Deduplicate by _id
       if (prev.some((m) => m._id === message._id)) return prev;
       return [...prev, message];
     });
   }, []);
 
-  /**
-   * Replace an optimistic message with the server-confirmed version.
-   */
   const confirmMessage = useCallback((tempId, serverMessage) => {
     setMessages((prev) =>
       prev.map((m) =>
@@ -67,29 +54,17 @@ export const useMessages = (selectedUser, token) => {
     );
   }, []);
 
-  /**
-   * Handle an incoming encrypted message from socket.
-   * Decrypt it here — never ask the server to decrypt.
-   */
   const addIncomingMessage = useCallback(
     (data) => {
-      const { encryptedContent, iv } = data;
       const decryptedMsg = decryptSingle(data);
-
       setMessages((prev) => {
-        // Deduplicate by _id if server already persisted it
-        if (data._id && prev.some((m) => m._id === data._id)) {
-          return prev;
-        }
+        if (data._id && prev.some((m) => m._id === data._id)) return prev;
         return [...prev, decryptedMsg];
       });
     },
     [decryptSingle]
   );
 
-  /**
-   * Update message delivery/read status.
-   */
   const updateMessageStatus = useCallback((messageId, status) => {
     setMessages((prev) =>
       prev.map((m) => (m._id === messageId ? { ...m, status } : m))
@@ -99,10 +74,22 @@ export const useMessages = (selectedUser, token) => {
   const updateBulkStatus = useCallback((conversationId, status) => {
     setMessages((prev) =>
       prev.map((m) =>
-        m.conversationId === conversationId && m.status !== 'read'
-          ? { ...m, status }
-          : m
+        m.conversationId === conversationId && m.status !== 'read' ? { ...m, status } : m
       )
+    );
+  }, []);
+
+  const removeMessage = useCallback((messageId) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m._id === messageId ? { ...m, isDeleted: true, content: null } : m
+      )
+    );
+  }, []);
+
+  const updateReactions = useCallback((messageId, reactions) => {
+    setMessages((prev) =>
+      prev.map((m) => (m._id === messageId ? { ...m, reactions } : m))
     );
   }, []);
 
@@ -115,6 +102,8 @@ export const useMessages = (selectedUser, token) => {
     addIncomingMessage,
     updateMessageStatus,
     updateBulkStatus,
+    removeMessage,
+    updateReactions,
     fetchMessages,
   };
 };

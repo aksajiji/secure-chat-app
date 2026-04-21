@@ -3,9 +3,18 @@ import UserList from '../chat/UserList';
 import Avatar from '../ui/Avatar';
 import ThemeToggle from '../ui/ThemeToggle';
 import { useAuth } from '../../hooks/useAuth';
-import { LogOut, ShieldCheck, Search, X } from 'lucide-react';
+import { LogOut, ShieldCheck, Search, X, Settings } from 'lucide-react';
 
-const Sidebar = ({ users, selectedUser, onSelectUser, onlineUsers, isOpen, currentUser }) => {
+const Sidebar = ({
+  users,
+  selectedUser,
+  onSelectUser,
+  onlineUsers,
+  isOpen,
+  currentUser,
+  onOpenProfile,
+  unreadCounts,
+}) => {
   const { logout } = useAuth();
   const [search, setSearch] = useState('');
 
@@ -47,17 +56,23 @@ const Sidebar = ({ users, selectedUser, onSelectUser, onlineUsers, isOpen, curre
           selectedUser={selectedUser}
           onSelectUser={onSelectUser}
           onlineUsers={onlineUsers}
+          isSearching={search.length > 0}
+          unreadCounts={unreadCounts}
         />
       </div>
 
       <div style={styles.footer}>
-        <div style={styles.currentUser}>
-          <Avatar username={currentUser?.username} size={36} />
+        <button style={styles.currentUserBtn} onClick={onOpenProfile}>
+          <Avatar username={currentUser?.username} size={36} src={currentUser?.avatar} />
           <div style={styles.userInfo}>
             <span style={styles.userName}>{currentUser?.username}</span>
-            <span style={styles.userStatus}>Online</span>
+            <span style={styles.userStatus}>
+              <span style={styles.onlineDot} />
+              Online
+            </span>
           </div>
-        </div>
+          <Settings size={15} color="var(--text-muted)" />
+        </button>
         <button style={styles.logoutBtn} onClick={logout} title="Logout">
           <LogOut size={18} color="var(--text-secondary)" />
         </button>
@@ -81,7 +96,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '16px 20px',
+    padding: '0 20px',
     borderBottom: '1px solid var(--border-color)',
     height: 'var(--header-height)',
     flexShrink: 0,
@@ -118,7 +133,8 @@ const styles = {
     backgroundColor: 'var(--bg-secondary)',
     color: 'var(--text-primary)',
     fontSize: '14px',
-    transition: 'border-color var(--transition)',
+    outline: 'none',
+    fontFamily: 'inherit',
   },
   clearBtn: {
     position: 'absolute',
@@ -128,28 +144,39 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     background: 'transparent',
+    border: 'none',
+    cursor: 'pointer',
   },
   userListWrap: {
     flex: 1,
     overflowY: 'auto',
   },
   footer: {
-    padding: '12px 16px',
+    padding: '10px 12px',
     borderTop: '1px solid var(--border-color)',
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: '8px',
     flexShrink: 0,
   },
-  currentUser: {
+  currentUserBtn: {
     display: 'flex',
     alignItems: 'center',
     gap: '10px',
+    flex: 1,
     overflow: 'hidden',
+    background: 'none',
+    border: 'none',
+    cursor: 'pointer',
+    padding: '4px',
+    borderRadius: 'var(--radius-md)',
+    textAlign: 'left',
   },
   userInfo: {
     display: 'flex',
     flexDirection: 'column',
+    gap: '1px',
+    flex: 1,
     overflow: 'hidden',
   },
   userName: {
@@ -163,6 +190,16 @@ const styles = {
   userStatus: {
     fontSize: '12px',
     color: 'var(--online-color)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+  },
+  onlineDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '50%',
+    backgroundColor: 'var(--online-color)',
+    display: 'inline-block',
   },
   logoutBtn: {
     display: 'flex',
@@ -171,7 +208,9 @@ const styles = {
     width: '36px',
     height: '36px',
     borderRadius: 'var(--radius-md)',
-    transition: 'background-color var(--transition)',
+    border: '1px solid var(--border-color)',
+    backgroundColor: 'var(--bg-secondary)',
+    cursor: 'pointer',
     flexShrink: 0,
   },
 };

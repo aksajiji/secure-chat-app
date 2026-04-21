@@ -16,6 +16,8 @@ const authReducer = (state, action) => {
       return { ...state, loading: action.payload };
     case 'LOGIN_SUCCESS':
       return { ...state, user: action.payload.user, token: action.payload.token, loading: false, error: null };
+    case 'UPDATE_USER':
+      return { ...state, user: { ...state.user, ...action.payload } };
     case 'LOGOUT':
       return { ...initialState, loading: false };
     case 'SET_ERROR':
@@ -39,10 +41,7 @@ export const AuthProvider = ({ children }) => {
       }
       try {
         const response = await authApi.getMe(token);
-        dispatch({
-          type: 'LOGIN_SUCCESS',
-          payload: { user: response.data.user, token },
-        });
+        dispatch({ type: 'LOGIN_SUCCESS', payload: { user: response.data.user, token } });
       } catch {
         localStorage.removeItem('chat-token');
         dispatch({ type: 'SET_LOADING', payload: false });
@@ -86,12 +85,16 @@ export const AuthProvider = ({ children }) => {
     dispatch({ type: 'LOGOUT' });
   }, []);
 
+  const updateUser = useCallback((userData) => {
+    dispatch({ type: 'UPDATE_USER', payload: userData });
+  }, []);
+
   const clearError = useCallback(() => {
     dispatch({ type: 'CLEAR_ERROR' });
   }, []);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, register, logout, clearError }}>
+    <AuthContext.Provider value={{ ...state, login, register, logout, updateUser, clearError }}>
       {children}
     </AuthContext.Provider>
   );

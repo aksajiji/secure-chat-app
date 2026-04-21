@@ -7,8 +7,7 @@ const COLORS = [
 
 const getColor = (username) => {
   if (!username) return COLORS[0];
-  const idx = username.charCodeAt(0) % COLORS.length;
-  return COLORS[idx];
+  return COLORS[username.charCodeAt(0) % COLORS.length];
 };
 
 const getInitials = (username) => {
@@ -16,30 +15,44 @@ const getInitials = (username) => {
   return username.slice(0, 2).toUpperCase();
 };
 
-const Avatar = ({ username, size = 40, isOnline }) => {
+const Avatar = ({ username, size = 40, isOnline, src }) => {
   const color = getColor(username);
   const initials = getInitials(username);
 
   return (
     <div style={{ position: 'relative', flexShrink: 0, width: size, height: size }}>
-      <div
-        style={{
-          width: size,
-          height: size,
-          borderRadius: '50%',
-          backgroundColor: color,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: '#ffffff',
-          fontSize: size * 0.35,
-          fontWeight: '700',
-          letterSpacing: '-0.5px',
-          userSelect: 'none',
-        }}
-      >
-        {initials}
-      </div>
+      {src ? (
+        <img
+          src={src}
+          alt={username}
+          style={{
+            width: size,
+            height: size,
+            borderRadius: '50%',
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+      ) : (
+        <div
+          style={{
+            width: size,
+            height: size,
+            borderRadius: '50%',
+            backgroundColor: color,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#ffffff',
+            fontSize: size * 0.35,
+            fontWeight: '700',
+            letterSpacing: '-0.5px',
+            userSelect: 'none',
+          }}
+        >
+          {initials}
+        </div>
+      )}
       {isOnline !== undefined && (
         <span
           style={{

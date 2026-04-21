@@ -30,6 +30,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    bio: {
+      type: String,
+      default: '',
+      maxlength: [160, 'Bio cannot exceed 160 characters'],
+    },
     isOnline: {
       type: Boolean,
       default: false,
@@ -59,6 +64,7 @@ userSchema.methods.toPublicJSON = function () {
     username: this.username,
     email: this.email,
     avatar: this.avatar,
+    bio: this.bio,
     isOnline: this.isOnline,
     lastSeen: this.lastSeen,
     createdAt: this.createdAt,

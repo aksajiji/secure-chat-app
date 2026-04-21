@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useMessages } from '../hooks/useMessages';
 import { useSocket } from '../hooks/useSocket';
@@ -8,17 +8,23 @@ import Sidebar from '../components/layout/Sidebar';
 import Header from '../components/layout/Header';
 import ChatWindow from '../components/chat/ChatWindow';
 import MessageInput from '../components/chat/MessageInput';
+import ProfileModal from '../components/ui/ProfileModal';
+import Toast from '../components/ui/Toast';
 import { authApi } from '../api/authApi';
+import { messageApi } from '../api/messageApi';
 import { MessageSquare } from 'lucide-react';
 
 const ChatPage = () => {
-  const { user, token } = useAuth();
+  const { user, token, updateUser } = useAuth();
   const { socket } = useSocketContext();
   const [selectedUser, setSelectedUser] = useState(null);
   const [users, setUsers] = useState([]);
   const [onlineUsers, setOnlineUsers] = useState({});
   const [typingUsers, setTypingUsers] = useState({});
+  const [unreadCounts, setUnreadCounts] = useState({});
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
 
   const {
     messages,
@@ -28,17 +34,20 @@ const ChatPage = () => {
     addIncomingMessage,
     updateMessageStatus,
     updateBulkStatus,
+    removeMessage,
+    updateReactions,
   } = useMessages(selectedUser, token);
 
-  // Run crypto self-test once on mount in development
+  const addToast = useCallback((message, type = 'info') => {
+    const id = Date.now();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3500);
+  }, []);
+
   useEffect(() => {
     if (import.meta.env.DEV) {
       const ok = selfTest();
-      if (!ok) {
-        console.error(
-          'FATAL: AES self-test failed. Check VITE_ENCRYPTION_KEY in frontend .env'
-        );
-      }
+      if (!ok) addToast('Crypto self-test failed. Check VITE_ENCRYPTION_KEY', 'error');
     }
   }, []);
 
@@ -49,122 +58,121 @@ const ChatPage = () => {
         const userList = res.data.users;
         setUsers(userList);
         const statusMap = {};
-        userList.forEach((u) => {
-          statusMap[u._id] = u.isOnline;
-        });
+        userList.forEach((u) => { statusMap[u._id] = u.isOnline; });
         setOnlineUsers(statusMap);
-      } catch (err) {
-        console.error('Failed to fetch users:', err);
+      } catch {
+        addToast('Failed to load users', 'error');
       }
     };
-    if (token) fetchUsers();
+    const fetchUnread = async () => {
+      try {
+        const res = await messageApi.getUnreadCounts(token);
+        setUnreadCounts(res.data.counts);
+      } catch {}
+    };
+    if (token) {
+      fetchUsers();
+      fetchUnread();
+    }
   }, [token]);
+
+  const handleSelectUser = useCallback(async (user) => {
+    setSelectedUser(user);
+    setUnreadCounts((prev) => ({ ...prev, [user._id]: 0 }));
+  }, []);
 
   const handleUserStatus = useCallback(({ userId, isOnline }) => {
     setOnlineUsers((prev) => ({ ...prev, [userId]: isOnline }));
+    setUsers((prev) =>
+      prev.map((u) => (u._id === userId ? { ...u, isOnline } : u))
+    );
   }, []);
 
-  /**
-   * Incoming message from socket: ciphertext arrives here,
-   * addIncomingMessage decrypts it inside useMessages hook.
-   */
   const handleIncomingMessage = useCallback(
     (data) => {
       if (selectedUser && data.sender === selectedUser._id) {
         addIncomingMessage(data);
-        // Notify sender we received it
         if (socket) {
           socket.emit('message:read', {
             conversationId: data.conversationId,
             senderId: data.sender,
           });
         }
+      } else {
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [data.sender]: (prev[data.sender] || 0) + 1,
+        }));
+        const senderUser = users.find((u) => u._id === data.sender);
+        if (senderUser) {
+          addToast(`New message from ${senderUser.username}`, 'info');
+        }
       }
     },
-    [selectedUser, addIncomingMessage, socket]
+    [selectedUser, addIncomingMessage, socket, users, addToast]
   );
 
-  /**
-   * Server confirmed our sent message with a real DB _id.
-   * Replace the optimistic message.
-   */
   const handleMessageSent = useCallback(
     (data) => {
-      if (data.tempId) {
-        confirmMessage(data.tempId, data);
-      }
+      if (data.tempId) confirmMessage(data.tempId, data);
     },
     [confirmMessage]
   );
 
-  const handleMessageStatus = useCallback(
-    ({ messageId, status }) => {
-      updateMessageStatus(messageId, status);
+  const handleMessageDeleted = useCallback(
+    ({ messageId }) => {
+      removeMessage(messageId);
     },
-    [updateMessageStatus]
+    [removeMessage]
   );
 
-  const handleBulkStatus = useCallback(
-    ({ conversationId, status }) => {
-      updateBulkStatus(conversationId, status);
+  const handleMessageReacted = useCallback(
+    ({ messageId, reactions }) => {
+      updateReactions(messageId, reactions);
     },
-    [updateBulkStatus]
+    [updateReactions]
   );
 
   const handleTypingUpdate = useCallback(({ userId, isTyping }) => {
     setTypingUsers((prev) => ({ ...prev, [userId]: isTyping }));
   }, []);
 
-  const handleSocketError = useCallback(({ error }) => {
-    console.error('Socket message error:', error);
-  }, []);
-
   useSocket('user:status', handleUserStatus);
   useSocket('message:receive', handleIncomingMessage);
   useSocket('message:sent', handleMessageSent);
-  useSocket('message:status', handleMessageStatus);
-  useSocket('message:status_bulk', handleBulkStatus);
+  useSocket('message:status', ({ messageId, status }) => updateMessageStatus(messageId, status));
+  useSocket('message:status_bulk', ({ conversationId, status }) => updateBulkStatus(conversationId, status));
+  useSocket('message:deleted', handleMessageDeleted);
+  useSocket('message:reacted', handleMessageReacted);
   useSocket('typing:update', handleTypingUpdate);
-  useSocket('message:error', handleSocketError);
 
-  /**
-   * Send flow:
-   * 1. Encrypt plaintext on the client using AES-256-CBC
-   * 2. Create optimistic message with plaintext (for immediate UI update)
-   * 3. Emit encrypted payload to socket (server relays ciphertext only)
-   * 4. Server confirms with real _id via 'message:sent' event
-   * 5. Server never sees plaintext at any point
-   */
   const handleSendMessage = useCallback(
     (content) => {
       if (!selectedUser || !content.trim() || !socket) return;
-
       let encrypted;
       try {
         encrypted = encryptMessage(content.trim());
       } catch (err) {
-        console.error('Encryption failed:', err.message);
+        addToast('Encryption failed. Check your encryption key.', 'error');
         return;
       }
-
       const { encryptedContent, iv } = encrypted;
       const tempId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
-      // Optimistic update — show message immediately with plaintext
-      const optimisticMessage = {
+      addMessage({
         _id: tempId,
         sender: user._id,
         recipient: selectedUser._id,
-        content: content.trim(), // plaintext for display
+        content: content.trim(),
         encryptedContent,
         iv,
+        messageType: 'text',
         status: 'sent',
+        reactions: [],
+        isDeleted: false,
         createdAt: new Date().toISOString(),
-      };
+      });
 
-      addMessage(optimisticMessage);
-
-      // Send ONLY ciphertext to the server via socket
       socket.emit('message:send', {
         recipientId: selectedUser._id,
         encryptedContent,
@@ -172,7 +180,51 @@ const ChatPage = () => {
         tempId,
       });
     },
-    [selectedUser, user, socket, addMessage]
+    [selectedUser, user, socket, addMessage, addToast]
+  );
+
+  const handleSendImage = useCallback(
+    async (file) => {
+      if (!selectedUser || !file) return;
+      try {
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('recipientId', selectedUser._id);
+        const response = await messageApi.sendImage(formData, token);
+        const msg = response.data.message;
+
+        addMessage({ ...msg, content: null });
+
+        if (socket) {
+          const recipientSocketId = selectedUser._id;
+          socket.emit('message:send_image', {
+            recipientId: selectedUser._id,
+            messageId: msg._id,
+            imageUrl: msg.imageUrl,
+          });
+        }
+        addToast('Image sent', 'success');
+      } catch {
+        addToast('Failed to send image', 'error');
+      }
+    },
+    [selectedUser, token, socket, addMessage, addToast]
+  );
+
+  const handleDeleteMessage = useCallback(
+    (messageId) => {
+      if (!socket || !selectedUser) return;
+      socket.emit('message:delete', { messageId, recipientId: selectedUser._id });
+    },
+    [socket, selectedUser]
+  );
+
+  const handleReact = useCallback(
+    (messageId, emoji) => {
+      if (!socket || !selectedUser) return;
+      socket.emit('message:react', { messageId, emoji, recipientId: selectedUser._id });
+    },
+    [socket, selectedUser]
   );
 
   const handleTyping = useCallback(
@@ -185,19 +237,26 @@ const ChatPage = () => {
     [selectedUser, socket]
   );
 
-  const isSelectedUserTyping = selectedUser ? typingUsers[selectedUser._id] : false;
-  const isSelectedUserOnline = selectedUser ? onlineUsers[selectedUser._id] : false;
+  const handleProfileUpdate = useCallback(
+    (updatedUser) => {
+      updateUser(updatedUser);
+      addToast('Profile updated', 'success');
+    },
+    [updateUser, addToast]
+  );
 
   return (
     <div style={styles.container}>
       <Sidebar
         users={users}
         selectedUser={selectedUser}
-        onSelectUser={setSelectedUser}
+        onSelectUser={handleSelectUser}
         onlineUsers={onlineUsers}
         isOpen={sidebarOpen}
-        onToggle={() => setSidebarOpen((prev) => !prev)}
+        onToggle={() => setSidebarOpen((p) => !p)}
         currentUser={user}
+        onOpenProfile={() => setProfileOpen(true)}
+        unreadCounts={unreadCounts}
       />
 
       <div style={styles.main}>
@@ -205,16 +264,22 @@ const ChatPage = () => {
           <>
             <Header
               selectedUser={selectedUser}
-              isOnline={isSelectedUserOnline}
-              isTyping={isSelectedUserTyping}
-              onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+              isOnline={onlineUsers[selectedUser._id]}
+              isTyping={typingUsers[selectedUser._id]}
+              onToggleSidebar={() => setSidebarOpen((p) => !p)}
             />
             <ChatWindow
               messages={messages}
               loading={loading}
               currentUserId={user._id}
+              onDeleteMessage={handleDeleteMessage}
+              onReact={handleReact}
             />
-            <MessageInput onSend={handleSendMessage} onTyping={handleTyping} />
+            <MessageInput
+              onSend={handleSendMessage}
+              onSendImage={handleSendImage}
+              onTyping={handleTyping}
+            />
           </>
         ) : (
           <div style={styles.emptyState}>
@@ -228,6 +293,21 @@ const ChatPage = () => {
           </div>
         )}
       </div>
+
+      {profileOpen && (
+        <ProfileModal
+          user={user}
+          token={token}
+          onClose={() => setProfileOpen(false)}
+          onUpdate={handleProfileUpdate}
+        />
+      )}
+
+      <div style={styles.toastContainer}>
+        {toasts.map((toast) => (
+          <Toast key={toast.id} message={toast.message} type={toast.type} />
+        ))}
+      </div>
     </div>
   );
 };
@@ -238,6 +318,7 @@ const styles = {
     height: '100vh',
     overflow: 'hidden',
     backgroundColor: 'var(--bg-primary)',
+    position: 'relative',
   },
   main: {
     flex: 1,
@@ -273,6 +354,15 @@ const styles = {
   emptyText: {
     fontSize: '14px',
     color: 'var(--text-muted)',
+  },
+  toastContainer: {
+    position: 'fixed',
+    bottom: '24px',
+    right: '24px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    zIndex: 9999,
   },
 };
 

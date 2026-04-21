@@ -1,4 +1,5 @@
 const { registerUser, loginUser, getAllUsers } = require('../services/authService');
+const User = require('../models/User');
 
 const register = async (req, res, next) => {
   try {
@@ -33,4 +34,30 @@ const getUsers = async (req, res, next) => {
   }
 };
 
-module.exports = { register, login, getMe, getUsers };
+const updateProfile = async (req, res, next) => {
+  try {
+    const { username, bio } = req.body;
+    const updates = {};
+
+    if (username) {
+      const exists = await User.findOne({ username, _id: { $ne: req.user._id } });
+      if (exists) {
+        return res.status(409).json({ success: false, message: 'Username already taken' });
+      }
+      updates.username = username;
+    }
+
+    if (bio !== undefined) updates.bio = bio;
+
+    if (req.file) {
+      updates.avatar = req.file.path;
+    }
+
+    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true });
+    res.status(200).json({ success: true, data: { user: user.toPublicJSON() } });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { register, login, getMe, getUsers, updateProfile };

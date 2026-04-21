@@ -3,9 +3,25 @@ import MessageBubble from './MessageBubble';
 import Loader from '../ui/Loader';
 import { MessageSquare } from 'lucide-react';
 
-const ChatWindow = ({ messages, loading, currentUserId }) => {
+const groupMessagesByDate = (messages) => {
+  const groups = {};
+  messages.forEach((msg) => {
+    const date = new Date(msg.createdAt);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    let label;
+    if (date.toDateString() === today.toDateString()) label = 'Today';
+    else if (date.toDateString() === yesterday.toDateString()) label = 'Yesterday';
+    else label = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    if (!groups[label]) groups[label] = [];
+    groups[label].push(msg);
+  });
+  return Object.entries(groups).map(([date, msgs]) => ({ date, msgs }));
+};
+
+const ChatWindow = ({ messages, loading, currentUserId, onDeleteMessage, onReact }) => {
   const bottomRef = useRef(null);
-  const containerRef = useRef(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -28,26 +44,26 @@ const ChatWindow = ({ messages, loading, currentUserId }) => {
     );
   }
 
-  const groupedMessages = groupMessagesByDate(messages);
+  const grouped = groupMessagesByDate(messages);
 
   return (
-    <div ref={containerRef} style={styles.container}>
-      {groupedMessages.map(({ date, msgs }) => (
+    <div style={styles.container}>
+      {grouped.map(({ date, msgs }) => (
         <div key={date}>
           <div style={styles.dateDivider}>
             <span style={styles.dateLabel}>{date}</span>
           </div>
-          {msgs.map((message, idx) => {
-            const isSent = message.sender === currentUserId || message.sender?._id === currentUserId;
-            const prevMsg = msgs[idx - 1];
-            const prevSender = prevMsg?.sender === currentUserId || prevMsg?.sender?._id === currentUserId;
-            const showAvatar = !isSent && (idx === 0 || prevSender !== isSent);
+          {msgs.map((message) => {
+            const isSent =
+              message.sender === currentUserId ||
+              message.sender?._id === currentUserId;
             return (
               <MessageBubble
                 key={message._id}
                 message={message}
                 isSent={isSent}
-                showAvatar={showAvatar}
+                onDelete={onDeleteMessage}
+                onReact={onReact}
               />
             );
           })}
@@ -56,30 +72,6 @@ const ChatWindow = ({ messages, loading, currentUserId }) => {
       <div ref={bottomRef} />
     </div>
   );
-};
-
-const groupMessagesByDate = (messages) => {
-  const groups = {};
-  messages.forEach((msg) => {
-    const date = new Date(msg.createdAt);
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    let label;
-    if (date.toDateString() === today.toDateString()) {
-      label = 'Today';
-    } else if (date.toDateString() === yesterday.toDateString()) {
-      label = 'Yesterday';
-    } else {
-      label = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-    }
-
-    if (!groups[label]) groups[label] = [];
-    groups[label].push(msg);
-  });
-
-  return Object.entries(groups).map(([date, msgs]) => ({ date, msgs }));
 };
 
 const styles = {

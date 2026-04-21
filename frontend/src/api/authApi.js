@@ -9,14 +9,19 @@ const api = axios.create({
 });
 
 export const authApi = {
-  register: (data) => api.post('/auth/register', data).then((res) => res.data),
-  login: (data) => api.post('/auth/login', data).then((res) => res.data),
+  register: (data) => api.post('/auth/register', data).then((r) => r.data),
+  login: (data) => api.post('/auth/login', data).then((r) => r.data),
   getMe: (token) =>
-    api
-      .get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => res.data),
+    api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.data),
   getUsers: (token) =>
+    api.get('/auth/users', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.data),
+  updateProfile: (formData, token) =>
     api
-      .get('/auth/users', { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => res.data),
+      .patch('/auth/profile', formData, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'multipart/form-data',
+        },
+      })
+      .then((r) => r.data),
 };

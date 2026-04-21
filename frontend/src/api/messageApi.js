@@ -4,37 +4,52 @@ const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 const api = axios.create({
   baseURL: BASE_URL,
-  timeout: 10000,
+  timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 });
 
 const getAuthHeader = (token) => ({ Authorization: `Bearer ${token}` });
 
 export const messageApi = {
-  /**
-   * Send a pre-encrypted message to the server.
-   * @param {{ recipientId: string, encryptedContent: string, iv: string }} data
-   * @param {string} token
-   */
   sendMessage: (data, token) =>
-    api
-      .post('/messages/send', data, { headers: getAuthHeader(token) })
-      .then((res) => res.data),
+    api.post('/messages/send', data, { headers: getAuthHeader(token) }).then((r) => r.data),
 
-  /**
-   * Fetch conversation — returns raw ciphertext.
-   * Client is responsible for decryption.
-   */
+  sendImage: (formData, token) =>
+    api
+      .post('/messages/send-image', formData, {
+        headers: { ...getAuthHeader(token), 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data),
+
   getConversation: (userId, token, page = 1) =>
     api
       .get(`/messages/conversation/${userId}`, {
         headers: getAuthHeader(token),
         params: { page, limit: 50 },
       })
-      .then((res) => res.data),
+      .then((r) => r.data),
+
+  searchMessages: (userId, query, token) =>
+    api
+      .get(`/messages/search/${userId}`, {
+        headers: getAuthHeader(token),
+        params: { q: query },
+      })
+      .then((r) => r.data),
+
+  getUnreadCounts: (token) =>
+    api.get('/messages/unread', { headers: getAuthHeader(token) }).then((r) => r.data),
+
+  deleteMessage: (messageId, token) =>
+    api.delete(`/messages/${messageId}`, { headers: getAuthHeader(token) }).then((r) => r.data),
+
+  reactToMessage: (messageId, emoji, token) =>
+    api
+      .post(`/messages/${messageId}/react`, { emoji }, { headers: getAuthHeader(token) })
+      .then((r) => r.data),
 
   markRead: (conversationId, token) =>
     api
       .patch(`/messages/read/${conversationId}`, {}, { headers: getAuthHeader(token) })
-      .then((res) => res.data),
+      .then((r) => r.data),
 };
